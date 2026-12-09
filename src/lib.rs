@@ -1486,6 +1486,14 @@ impl StackPy {
         })
     }
 
+    fn __reduce__(slf: PyRef<'_, Self>) -> (Bound<'_, PyType>, (Vec<Py<PyAny>>,)) {
+        // Stack(iterable) pushes in order, so the top (first yielded) goes last.
+        let mut elements: Vec<Py<PyAny>> =
+            slf.inner.iter().map(|e| e.clone_ref(slf.py())).collect();
+        elements.reverse();
+        (StackPy::type_object(slf.py()), (elements,))
+    }
+
     fn __repr__(&self, py: Python) -> PyResult<String> {
         let contents = self.inner.into_iter().map(|k| {
             Ok(k.into_pyobject(py)?
@@ -1649,6 +1657,13 @@ impl QueuePy {
             })?;
 
         Ok(hasher.finish())
+    }
+
+    fn __reduce__(slf: PyRef<'_, Self>) -> (Bound<'_, PyType>, (Vec<Py<PyAny>>,)) {
+        (
+            QueuePy::type_object(slf.py()),
+            (slf.inner.iter().map(|e| e.clone_ref(slf.py())).collect(),),
+        )
     }
 
     fn __iter__(slf: PyRef<'_, Self>) -> QueueIterator {

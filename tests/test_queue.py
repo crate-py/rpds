@@ -28,6 +28,8 @@ Pre-modification, these were MIT licensed, and are copyright:
 """
 
 from operator import eq, ge, gt, le, lt, ne
+import copy
+import pickle
 
 import pytest
 
@@ -259,3 +261,24 @@ def test_copy_from_existing_queue():
 
     bad = Queue([BadEquality()])
     assert Queue(bad) == bad
+
+
+def test_pickle():
+    queue = Queue([1, 2, 3]).enqueue(4).dequeue()
+    restored = pickle.loads(pickle.dumps(queue))
+    assert restored == queue
+    assert list(restored) == [2, 3, 4]
+    assert restored.peek() == 2
+    assert pickle.loads(pickle.dumps(Queue())) == Queue()
+
+
+def test_pickle_single_iterable_element():
+    queue = Queue([[1, 2]])
+    assert pickle.loads(pickle.dumps(queue)) == queue
+
+
+def test_copy():
+    queue = Queue([1, 2, 3])
+    assert copy.copy(queue) == queue
+    assert copy.deepcopy(queue) == queue
+    assert copy.deepcopy(Queue([[1], [2]])).peek() == [1]
