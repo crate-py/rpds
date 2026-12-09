@@ -28,6 +28,8 @@ Pre-modification, these were MIT licensed, and are copyright:
 """
 
 from operator import eq, ge, gt, le, lt, ne
+import copy
+import pickle
 
 import pytest
 
@@ -243,3 +245,24 @@ def test_comparison_reflects_for_other_types():
     other = AlwaysEqual()
     assert seq == other
     assert not (seq != other)
+
+
+def test_pickle():
+    stack = Stack([1, 2, 3])
+    restored = pickle.loads(pickle.dumps(stack))
+    assert restored == stack
+    assert restored.peek() == 3
+    assert list(restored) == [3, 2, 1]
+    assert pickle.loads(pickle.dumps(Stack())) == Stack()
+
+
+def test_pickle_single_iterable_element():
+    stack = Stack([[1, 2]])
+    assert pickle.loads(pickle.dumps(stack)) == stack
+
+
+def test_copy():
+    stack = Stack([1, 2, 3])
+    assert copy.copy(stack) == stack
+    assert copy.deepcopy(stack) == stack
+    assert copy.deepcopy(Stack([[1], [2]])).peek() == [2]
