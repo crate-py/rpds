@@ -5,7 +5,7 @@ on:
     branches-ignore:
       - "wip*"
     tags:
-      - "v[0-9].*"
+      - "v[0-9]*"
   pull_request:
   schedule:
     # Daily at 5:33
@@ -496,8 +496,8 @@ jobs:
           print-hash: true
           packages-dir: dist
       - name: Create a GitHub Release
-        if: github.event_name == 'push' && startsWith(github.event.ref, 'refs/tags/')
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
         run: gh release create "$REF_NAME" --generate-notes dist/*
