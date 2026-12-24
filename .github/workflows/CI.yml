@@ -409,6 +409,10 @@ jobs:
         env:
           CIBW_PLATFORM: android
           CIBW_ARCHS: all
+          # cibuildwheel's Android cross-venv patches platform.system() to
+          # "android", which fails maturin's host-interpreter validation when
+          # resolving PYO3_CROSS_LIB_DIR; use the unpatched base Python instead.
+          CIBW_ENVIRONMENT: MATURIN_PEP517_USE_BASE_PYTHON=1
           CIBW_TEST_SOURCES: tests
           CIBW_TEST_REQUIRES: pytest
           CIBW_TEST_COMMAND: python -m pytest tests
@@ -435,9 +439,10 @@ jobs:
         env:
           CIBW_PLATFORM: pyodide
           # Pyodide 0.29 (CPython 3.13) requires nightly-2025-02-01 plus a
-          # custom -Z emscripten-wasm-eh sysroot tarball; 3.14+ use standard
-          # stable Rust toolchains.
-          CIBW_SKIP: cp313-*
+          # custom -Z emscripten-wasm-eh sysroot tarball; Pyodide 315.0.0a3
+          # (alpha) ships a build-details.json missing `extension_suffix`
+          # required by maturin.
+          CIBW_SKIP: cp313-* cp315-*
           CIBW_BEFORE_BUILD: >-
             rust_toolchain=$(pyodide config get rust_toolchain) &&
             rustup toolchain install "$rust_toolchain" --profile minimal --no-self-update --target wasm32-unknown-emscripten &&
