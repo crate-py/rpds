@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "rpds-py"
 description = "Python bindings to Rust's persistent data structures (rpds)"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 readme = "README.rst"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -14,11 +14,10 @@ authors = [
   { name = "Julian Berman", email = "Julian+rpds@GrayVines.com" },
 ]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
   "Programming Language :: Rust",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
