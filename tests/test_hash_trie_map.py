@@ -440,6 +440,38 @@ def test_keys_setlike():
     assert HashTrieMap({1: 2}).keys() >= set()
 
 
+@pytest.mark.parametrize(
+    "other",
+    [{1, 5}, [1, 1, 5], {1: 0, 5: 0}.keys(), HashTrieSet({1, 5})],
+)
+def test_keys_difference_and_disjointness(other):
+    k = HashTrieMap({1: 2, 3: 4}).keys()
+
+    assert k - other == {3}
+    assert k.difference(other) == {3}
+    assert k ^ other == {3, 5}
+    assert k.symmetric_difference(other) == {3, 5}
+
+    assert not k.isdisjoint(other)
+    assert k.isdisjoint({5})
+    assert k.isdisjoint([])
+
+    assert not k - k
+    assert not k ^ k
+    assert k - [] == k
+
+
+@pytest.mark.parametrize("cls", [set, frozenset, HashTrieSet])
+def test_keys_reflected_operators(cls):
+    k = HashTrieMap({1: 2, 3: 4}).keys()
+    other = cls({1, 5})
+
+    assert other & k == {1}
+    assert other | k == {1, 3, 5}
+    assert other - k == {5}
+    assert other ^ k == {3, 5}
+
+
 def test_keys_repr():
     m = HashTrieMap({"foo": 3, 37: "bar"})
     assert repr(m.keys()) in {
@@ -523,6 +555,36 @@ def test_items_setlike():
     assert not HashTrieMap({1: 2}).keys() < {1}
     assert HashTrieMap({1: 2}).items() > set()
     assert HashTrieMap({1: 2}).items() >= set()
+
+
+def test_items_difference_and_disjointness():
+    i = HashTrieMap({1: 2, 3: 4}).items()
+    other = {(1, 2), (3, 5)}
+
+    assert i - other == {(3, 4)}
+    assert i.difference(other) == {(3, 4)}
+    assert i ^ other == {(3, 4), (3, 5)}
+    assert i.symmetric_difference(other) == {(3, 4), (3, 5)}
+
+    assert other & i == {(1, 2)}
+    assert other | i == {(1, 2), (3, 4), (3, 5)}
+    assert other - i == {(3, 5)}
+    assert other ^ i == {(3, 4), (3, 5)}
+
+    assert not i.isdisjoint(other)
+    assert i.isdisjoint([(1, 3), 1])
+
+
+@pytest.mark.parametrize("view", ["keys", "items"])
+def test_view_operators_with_invalid_operands(view):
+    v = getattr(HashTrieMap({1: 2}), view)()
+    for other in (5, [[]]):
+        with pytest.raises(TypeError):
+            v - other
+        with pytest.raises(TypeError):
+            v ^ other
+    with pytest.raises(TypeError):
+        v.isdisjoint(5)
 
 
 def test_items_repr():
