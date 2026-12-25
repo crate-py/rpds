@@ -131,6 +131,17 @@ def test_supports_set_operations():
     assert s1.symmetric_difference(s2) == s1 ^ s2
 
 
+def test_isdisjoint():
+    s = HashTrieSet({1, 2})
+    assert s.isdisjoint({3, 4})
+    assert s.isdisjoint([])
+    assert HashTrieSet().isdisjoint(s)
+    assert not s.isdisjoint(HashTrieSet({2, 3}))
+    assert not s.isdisjoint([3, 2])
+    with pytest.raises(TypeError):
+        s.isdisjoint([[]])
+
+
 def test_supports_set_comparisons():
     s1 = HashTrieSet([1, 2, 3])
     s3 = HashTrieSet([1, 2])

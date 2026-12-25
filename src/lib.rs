@@ -566,6 +566,14 @@ struct KeysView {
     inner: HashTrieMapSync<Key, Py<PyAny>>,
 }
 
+impl KeysView {
+    fn to_set(&self, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        catch_key_err(|| HashTrieSetPy {
+            inner: self.inner.keys().map(|key| key.clone_ref(py)).collect(),
+        })
+    }
+}
+
 #[pymethods]
 impl KeysView {
     fn __contains__(&self, key: Key) -> PyResult<bool> {
@@ -651,6 +659,34 @@ impl KeysView {
         KeysView::union(slf, other, py)
     }
 
+    fn __rand__(slf: PyRef<'_, Self>, other: &Bound<'_, PyAny>) -> PyResult<HashTrieSetPy> {
+        KeysView::intersection(slf, other)
+    }
+
+    fn __ror__(
+        slf: PyRef<'_, Self>,
+        other: &Bound<'_, PyAny>,
+        py: Python<'_>,
+    ) -> PyResult<KeysView> {
+        KeysView::union(slf, other, py)
+    }
+
+    fn __sub__(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        self.difference(other, py)
+    }
+
+    fn __rsub__(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        HashTrieSetPy::extract(other.as_borrowed())?.difference(&self.to_set(py)?)
+    }
+
+    fn __xor__(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        self.symmetric_difference(other, py)
+    }
+
+    fn __rxor__(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        self.symmetric_difference(other, py)
+    }
+
     fn __repr__(&self, py: Python) -> PyResult<String> {
         let contents = self.inner.into_iter().map(|(k, _)| {
             Ok(k.clone_ref(py)
@@ -687,6 +723,31 @@ impl KeysView {
                 inner.insert_mut(Key::extract(each?.as_borrowed())?, py.None());
             }
             Ok(KeysView { inner })
+        })
+    }
+
+    fn difference(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        self.to_set(py)?
+            .difference(&HashTrieSetPy::extract(other.as_borrowed())?)
+    }
+
+    fn symmetric_difference(
+        &self,
+        other: &Bound<'_, PyAny>,
+        py: Python<'_>,
+    ) -> PyResult<HashTrieSetPy> {
+        self.to_set(py)?
+            .symmetric_difference(&HashTrieSetPy::extract(other.as_borrowed())?, py)
+    }
+
+    fn isdisjoint(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        try_catch_key_err(|| {
+            for each in other.try_iter()? {
+                if self.inner.contains_key(&Key::extract(each?.as_borrowed())?) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         })
     }
 }
@@ -726,6 +787,17 @@ struct ItemsView {
 }
 
 impl ItemsView {
+    fn to_set(&self, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        try_catch_key_err(|| {
+            let mut inner = HashTrieSet::new_sync();
+            for (k, v) in self.inner.iter() {
+                let pair = PyTuple::new(py, [k.inner.clone_ref(py), v.clone_ref(py)])?;
+                inner.insert_mut(Key::extract(pair.as_any().as_borrowed())?);
+            }
+            Ok(HashTrieSetPy { inner })
+        })
+    }
+
     fn contains_item(&self, item: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<bool> {
         let Ok(pair) = item.cast::<PyTuple>() else {
             return Ok(false);
@@ -847,6 +919,30 @@ impl ItemsView {
         self.union(other, py)
     }
 
+    fn __rand__(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        self.intersection(other, py)
+    }
+
+    fn __ror__(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        self.union(other, py)
+    }
+
+    fn __sub__(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        self.difference(other, py)
+    }
+
+    fn __rsub__(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        HashTrieSetPy::extract(other.as_borrowed())?.difference(&self.to_set(py)?)
+    }
+
+    fn __xor__(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        self.symmetric_difference(other, py)
+    }
+
+    fn __rxor__(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        self.symmetric_difference(other, py)
+    }
+
     fn intersection(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
         // TODO: iterate over the shorter one if it's got a length
         try_catch_key_err(|| {
@@ -874,6 +970,29 @@ impl ItemsView {
             }
             Ok(HashTrieSetPy { inner })
         })
+    }
+
+    fn difference(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<HashTrieSetPy> {
+        self.to_set(py)?
+            .difference(&HashTrieSetPy::extract(other.as_borrowed())?)
+    }
+
+    fn symmetric_difference(
+        &self,
+        other: &Bound<'_, PyAny>,
+        py: Python<'_>,
+    ) -> PyResult<HashTrieSetPy> {
+        self.to_set(py)?
+            .symmetric_difference(&HashTrieSetPy::extract(other.as_borrowed())?, py)
+    }
+
+    fn isdisjoint(&self, other: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<bool> {
+        for each in other.try_iter()? {
+            if self.contains_item(&each?, py)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -1057,6 +1176,17 @@ impl HashTrieSetPy {
             } else {
                 Err(PyKeyError::new_err(value))
             }
+        })
+    }
+
+    fn isdisjoint(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
+        try_catch_key_err(|| {
+            for each in other.try_iter()? {
+                if self.inner.contains(&Key::extract(each?.as_borrowed())?) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         })
     }
 
