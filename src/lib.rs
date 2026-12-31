@@ -1,11 +1,13 @@
-use pyo3::exceptions::{PyIndexError, PyTypeError};
+use pyo3::exceptions::{PyIndexError, PyTypeError, PyValueError};
 use pyo3::pyclass::CompareOp;
-use pyo3::types::{PyBool, PyDict, PyFrozenSet, PyIterator, PySet, PyTuple, PyType};
+use pyo3::types::{
+    PyBool, PyDict, PyFrozenSet, PyIterator, PySet, PySlice, PySliceMethods, PyTuple, PyType,
+};
 use pyo3::{exceptions::PyKeyError, types::PyMapping, types::PyTupleMethods};
 use pyo3::{prelude::*, BoundObject, PyTypeInfo};
 use rpds::{
     HashTrieMap, HashTrieMapSync, HashTrieSet, HashTrieSetSync, List, ListSync, Queue, QueueSync,
-    Stack, StackSync,
+    Stack, StackSync, Vector, VectorSync,
 };
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -1699,6 +1701,245 @@ impl QueuePy {
     }
 }
 
+#[pyclass(module = "rpds")]
+struct VectorIterator {
+    inner: VectorSync<Py<PyAny>>,
+    index: usize,
+}
+
+#[pymethods]
+impl VectorIterator {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__(mut slf: PyRefMut<'_, Self>) -> Option<Py<PyAny>> {
+        let next = slf.inner.get(slf.index)?.clone_ref(slf.py());
+        slf.index += 1;
+        Some(next)
+    }
+}
+
+#[repr(transparent)]
+#[pyclass(name = "Vector", module = "rpds", frozen, sequence)]
+struct VectorPy {
+    inner: VectorSync<Py<PyAny>>,
+}
+
+impl<'py> FromPyObject<'_, 'py> for VectorPy {
+    type Error = PyErr;
+
+    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> Result<Self, Self::Error> {
+        if let Ok(vector) = ob.cast::<VectorPy>() {
+            return Ok(VectorPy {
+                inner: vector.get().inner.clone(),
+            });
+        }
+        let mut ret = Vector::new_sync();
+        for each in ob.try_iter()? {
+            ret.push_back_mut(each?.unbind());
+        }
+        Ok(VectorPy { inner: ret })
+    }
+}
+
+impl VectorPy {
+    /// Resolve a possibly negative Python index to a position in the vector.
+    fn position(&self, index: &Bound<'_, PyAny>) -> PyResult<usize> {
+        let py = index.py();
+        // Unlike extracting an isize, this raises IndexError (not
+        // OverflowError) for integers which are too large.
+        let mut position = unsafe {
+            pyo3::ffi::PyNumber_AsSsize_t(index.as_ptr(), PyIndexError::type_object_raw(py).cast())
+        };
+        if position == -1 {
+            if let Some(err) = PyErr::take(py) {
+                return Err(err);
+            }
+        }
+        if position < 0 {
+            position += self.inner.len() as isize;
+        }
+        usize::try_from(position)
+            .ok()
+            .filter(|&position| position < self.inner.len())
+            .ok_or_else(|| PyIndexError::new_err("vector index out of range"))
+    }
+}
+
+#[pymethods]
+impl VectorPy {
+    #[new]
+    #[pyo3(signature = (*elements))]
+    fn init(elements: &Bound<'_, PyTuple>) -> PyResult<Self> {
+        if elements.len() == 1 {
+            elements.get_item(0)?.extract()
+        } else {
+            elements.as_any().extract()
+        }
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    /// Return the element at an index, or a new Vector for a slice.
+    ///
+    /// Slicing copies the selected elements, it does not share structure with
+    /// the original vector.
+    fn __getitem__(&self, index: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let py = index.py();
+        let Ok(slice) = index.cast::<PySlice>() else {
+            return Ok(self.inner[self.position(index)?].clone_ref(py));
+        };
+        let indices = slice.indices(self.inner.len() as isize)?;
+        let mut inner = Vector::new_sync();
+        for n in 0..indices.slicelength as isize {
+            let position = (indices.start + n * indices.step) as usize;
+            inner.push_back_mut(self.inner[position].clone_ref(py));
+        }
+        Ok(Py::new(py, VectorPy { inner })?.into_any())
+    }
+
+    fn __contains__(&self, value: &Bound<'_, PyAny>) -> PyResult<bool> {
+        for each in self.inner.iter() {
+            if py_eq_bound(each, value, value.py())? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn __repr__(&self, py: Python) -> String {
+        let contents = self.inner.iter().map(|each| {
+            each.bind(py)
+                .repr()
+                .and_then(|r| r.extract())
+                .unwrap_or("<repr failed>".to_owned())
+        });
+        format!("Vector([{}])", contents.collect::<Vec<_>>().join(", "))
+    }
+
+    fn __richcmp__(&self, other: &Self, op: CompareOp, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        richcmp_eq(op, py, || {
+            if std::ptr::eq(self, other) {
+                return Ok(true);
+            }
+            seq_eq(
+                self.inner.len(),
+                other.inner.len(),
+                self.inner.iter(),
+                other.inner.iter(),
+                py,
+            )
+        })
+    }
+
+    fn __hash__(&self, py: Python<'_>) -> PyResult<u64> {
+        let mut hasher = DefaultHasher::new();
+
+        self.inner
+            .iter()
+            .enumerate()
+            .try_for_each(|(index, each)| {
+                each.bind(py)
+                    .hash()
+                    .map_err(|_| {
+                        PyTypeError::new_err(format!(
+                            "Unhashable type at {} element in Vector: {}",
+                            index,
+                            each.bind(py)
+                                .repr()
+                                .and_then(|r| r.extract())
+                                .unwrap_or("<repr> error".to_string())
+                        ))
+                    })
+                    .map(|x| hasher.write_isize(x))
+            })?;
+
+        Ok(hasher.finish())
+    }
+
+    fn __iter__(slf: PyRef<'_, Self>) -> VectorIterator {
+        VectorIterator {
+            inner: slf.inner.clone(),
+            index: 0,
+        }
+    }
+
+    fn __reduce__(slf: PyRef<'_, Self>) -> (Bound<'_, PyType>, (Vec<Py<PyAny>>,)) {
+        (
+            VectorPy::type_object(slf.py()),
+            (slf.inner.iter().map(|e| e.clone_ref(slf.py())).collect(),),
+        )
+    }
+
+    #[getter]
+    fn first(&self) -> PyResult<&Py<PyAny>> {
+        self.inner
+            .first()
+            .ok_or_else(|| PyIndexError::new_err("empty vector has no first element"))
+    }
+
+    #[getter]
+    fn last(&self) -> PyResult<&Py<PyAny>> {
+        self.inner
+            .last()
+            .ok_or_else(|| PyIndexError::new_err("empty vector has no last element"))
+    }
+
+    fn set(&self, index: &Bound<'_, PyAny>, value: Py<PyAny>) -> PyResult<VectorPy> {
+        let mut inner = self.inner.clone();
+        inner.set_mut(self.position(index)?, value);
+        Ok(VectorPy { inner })
+    }
+
+    fn push_back(&self, value: Py<PyAny>) -> VectorPy {
+        VectorPy {
+            inner: self.inner.push_back(value),
+        }
+    }
+
+    fn drop_last(&self) -> PyResult<VectorPy> {
+        if let Some(inner) = self.inner.drop_last() {
+            Ok(VectorPy { inner })
+        } else {
+            Err(PyIndexError::new_err("empty vector has no last element"))
+        }
+    }
+
+    #[pyo3(signature = (value, start=None, stop=None))]
+    fn index(
+        &self,
+        value: &Bound<'_, PyAny>,
+        start: Option<&Bound<'_, PyAny>>,
+        stop: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<usize> {
+        let py = value.py();
+        // Bounds here clamp exactly as they do when slicing.
+        let bounds = PySlice::type_object(py)
+            .call1((start, stop))?
+            .cast_into::<PySlice>()?
+            .indices(self.inner.len() as isize)?;
+        for index in bounds.start..bounds.stop {
+            if py_eq_bound(&self.inner[index as usize], value, py)? {
+                return Ok(index as usize);
+            }
+        }
+        Err(PyValueError::new_err("value is not in vector"))
+    }
+
+    fn count(&self, value: &Bound<'_, PyAny>) -> PyResult<usize> {
+        let mut count = 0;
+        for each in self.inner.iter() {
+            if py_eq_bound(each, value, value.py())? {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+}
+
 #[pymodule]
 #[pyo3(name = "rpds")]
 fn rpds_py(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -1707,6 +1948,7 @@ fn rpds_py(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ListPy>()?;
     m.add_class::<StackPy>()?;
     m.add_class::<QueuePy>()?;
+    m.add_class::<VectorPy>()?;
 
     PyMapping::register::<HashTrieMapPy>(py)?;
 
@@ -1728,6 +1970,9 @@ fn rpds_py(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
         .call_method1("register", (ValuesView::type_object(py),))?;
     abc.getattr("ItemsView")?
         .call_method1("register", (ItemsView::type_object(py),))?;
+
+    abc.getattr("Sequence")?
+        .call_method1("register", (VectorPy::type_object(py),))?;
 
     Ok(())
 }

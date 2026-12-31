@@ -47,7 +47,7 @@ Methods in general are named similarly to their ``rpds`` counterparts (rather th
 
 .. code:: python
 
-    >>> from rpds import HashTrieMap, HashTrieSet, List
+    >>> from rpds import HashTrieMap, HashTrieSet, List, Vector
 
     >>> m = HashTrieMap({"foo": "bar", "baz": "quux"})
     >>> m.insert("spam", 37) == HashTrieMap({"foo": "bar", "baz": "quux", "spam": 37})
@@ -66,3 +66,11 @@ Methods in general are named similarly to their ``rpds`` counterparts (rather th
     True
     >>> L.rest == List([3, 5])
     True
+
+    >>> v = Vector([1, 3, 5])
+    >>> v.push_back(7) == Vector([1, 3, 5, 7])
+    True
+    >>> v.set(0, 2) == Vector([2, 3, 5])
+    True
+    >>> v[-1]
+    5
