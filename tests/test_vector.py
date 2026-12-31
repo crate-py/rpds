@@ -208,6 +208,91 @@ def test_drop_last_empty():
         Vector().drop_last()
 
 
+@pytest.mark.parametrize("size", [32, 1024, 32768])
+def test_drop_last_and_push_back_across_a_node_boundary(size):
+    """
+    The tree gains or loses a node (and here, a level) at each of these sizes.
+    """
+    elements = list(range(size + 1))
+    v = Vector(elements)
+    shrunk = v.drop_last().drop_last()
+    regrown = shrunk.push_back("x").push_back("y").push_back("z")
+
+    assert list(shrunk) == elements[:-2]
+    assert list(regrown) == [*elements[:-2], "x", "y", "z"]
+    assert list(v) == elements
+
+
+def test_grow_and_shrink_one_at_a_time():
+    v, versions = Vector(), []
+    for n in range(1100):
+        versions.append(v)
+        v = v.push_back(n)
+        assert (len(v), v.first, v.last, v[n // 2]) == (n + 1, 0, n, n // 2)
+    for expected in reversed(versions):
+        v = v.drop_last()
+        assert v == expected
+    assert v == Vector()
+
+
+@pytest.mark.parametrize("size", [0, 1, 31, 32, 33, 1023, 1024, 1025])
+def test_versions_from_the_same_vector_are_independent(size):
+    elements = list(range(size))
+    v = Vector(elements)
+    left, right = v.push_back("left"), v.push_back("right")
+    changed = left.set(0, "changed")
+
+    assert list(left) == [*elements, "left"]
+    assert list(right) == [*elements, "right"]
+    assert list(changed) == ["changed", *[*elements, "left"][1:]]
+    assert list(v) == elements
+
+
+@pytest.mark.parametrize("size", [0, 1, 32, 33, 1024, 1025])
+def test_equality_and_hash_ignore_how_a_vector_was_built(size):
+    elements = list(range(size))
+    v = Vector(elements)
+
+    pushed = Vector()
+    for each in elements:
+        pushed = pushed.push_back(each)
+    overwritten = Vector([None] * size)
+    for i, each in enumerate(elements):
+        overwritten = overwritten.set(i, each)
+    dropped = Vector([*elements, "extra"]).drop_last()
+    sliced = Vector(["extra", *elements, "extra"])[1:-1]
+
+    for other in pushed, overwritten, dropped, sliced:
+        assert other == v
+        assert hash(other) == hash(v)
+
+
+def test_slice_is_a_vector_of_its_own():
+    v = Vector(range(100))
+    part = v[50:57]
+    assert (len(part), part[0], part[6], part[-7]) == (7, 50, 56, 50)
+    for index in 7, -8:
+        with pytest.raises(IndexError):
+            part[index]
+    assert part.set(0, "x").push_back("y") == Vector(
+        ["x", 51, 52, 53, 54, 55, 56, "y"],
+    )
+    assert part == Vector(range(50, 57))
+    assert v == Vector(range(100))
+
+
+def test_none_and_nested_vectors_are_ordinary_elements():
+    v = Vector([None, Vector([None])])
+    assert v[0] is v.first is None
+    assert v.push_back(None).last is None
+    assert v.index(None) == 0
+    assert v.count(None) == 1
+    assert Vector([None]) in v
+    assert v == Vector([None, Vector([None])])
+    assert hash(v) == hash(Vector([None, Vector([None])]))
+    assert v != Vector([None, Vector()])
+
+
 def test_first_and_last():
     v = Vector([1, 2, 3])
     assert v.first == 1
@@ -363,8 +448,11 @@ def test_pickle():
         assert pickle.loads(pickle.dumps(v)) == v
 
 
-OPERATIONS = st.sampled_from(["push_back", "drop_last"]) | st.tuples(
-    st.just("set"),
+OPERATIONS = st.tuples(
+    st.sampled_from(["push_back", "drop_last", "set"]),
+    # Which version to change: usually the newest, sometimes any other
+    st.just(-1) | st.just(-1) | st.integers(0, 50),
+    # Where to set
     st.integers(),
 )
 BOUNDS = st.none() | st.integers(-40, 40) | st.integers(-33000, 33000)
@@ -388,11 +476,11 @@ STEPS = st.none() | st.integers(1, 2000) | st.integers(-2000, -1)
     position=st.integers(),
 )
 def test_behaves_like_a_list(length, operations, slices, position):
-    expected = list(range(length))
-    v = Vector(expected)
-    versions = [(v, expected)]
+    elements = list(range(length))
+    versions = [(Vector(elements), elements)]
 
-    for n, operation in enumerate(operations):
+    for n, (operation, base, index) in enumerate(operations):
+        v, expected = versions[base % len(versions)]
         # Unique, so that writing to the wrong place is always noticed.
         value = f"operation {n}"
         expected = expected.copy()
@@ -409,7 +497,7 @@ def test_behaves_like_a_list(length, operations, slices, position):
             expected.pop()
         else:
             # Anything from -length up to and including length - 1
-            touched = operation[1] % (2 * len(expected)) - len(expected)
+            touched = index % (2 * len(expected)) - len(expected)
             v = v.set(touched, value)
             expected[touched] = value
 
@@ -421,6 +509,7 @@ def test_behaves_like_a_list(length, operations, slices, position):
             with pytest.raises(IndexError):
                 v[touched]
 
+    v, expected = versions[-1]
     assert [v[i] for i in range(len(v))] == expected
     assert list(reversed(v)) == expected[::-1]
     for each in slices:
@@ -428,6 +517,10 @@ def test_behaves_like_a_list(length, operations, slices, position):
     if expected:
         value = expected[position % len(expected)]
         assert v.index(value) == expected.index(value)
+
+    rebuilt = Vector(expected)
+    assert v == rebuilt
+    assert hash(v) == hash(rebuilt)
 
     for version, elements in versions:
         assert list(version) == elements
